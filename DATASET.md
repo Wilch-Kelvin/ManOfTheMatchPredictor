@@ -63,7 +63,8 @@ cross-validation split by match):
 
 The larger dataset gives both a better model and a much more **stable**
 estimate (the spread shrinks to about a third). This was a quick check, not
-the final experiment; the notebook should still do the full evaluation.
+the final experiment; the notebook does the full evaluation (99 test matches,
+plus leave-one-tournament-out) and its results are summarised in README.md.
 
 ## 3. Sources: what was used and what was rejected
 
@@ -346,8 +347,8 @@ the other row of the match.
 **Split by `match_id`, never by row.** The two rows of a match mirror each
 other. If one is in training and the other in testing, the model has seen the
 answer. `GroupKFold` or `GroupShuffleSplit` with `groups=df["match_id"]` does
-this. The notebook's `split_by_match` function already works this way;
-stratify by `tournament` instead of `year`.
+this. The notebook's `split_by_match` function works this way and
+stratifies by `tournament`.
 
 **Pick one team per match.** Score both rows and choose the higher score,
 exactly as the notebook's `match_predictions` does.
@@ -359,8 +360,15 @@ so these make the task much easier and should be left out of the main
 `shootout_goals` (and their `opp_` versions).
 
 **`xg` is a judgement call.** It is not the score, but it measures chance
-quality, which is closely related to goals. Report results with and without
-it.
+quality, which is closely related to goals. The notebook treats it as a score
+column.
+
+**Shots on target + saves rebuild the score.** A team's goals are roughly its
+shots on target minus the ones the other goalkeeper saved, so
+`(on_target - opp_on_target) + (saves - opp_saves)` equals the goal
+difference in 83% of rows (correlation 0.98). A model that is meant to be
+goal-free has to drop `saves` (or `on_target`) too. The notebook shows this in
+its section 5.5.
 
 **Never use as inputs:** `man_of_the_match`, `award_*`, `label_*`, `match_id`,
 `statsbomb_match_id`, `team`, `opponent`, `match_date`, `stats_source`.

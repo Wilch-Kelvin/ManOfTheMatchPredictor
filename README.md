@@ -4,11 +4,11 @@
 
 A machine learning project that answers one question:
 
-> For each finished 2018 or 2022 World Cup match, look at both teams' match statistics and pick **which of the two teams** the Man of the Match came from.
+> For each finished international tournament match, look at both teams' match statistics and pick **which of the two teams** the official Player of the Match came from.
 
 It does not name the player, it does not forecast before kick-off, and it does not ask "did the winning team get the award?". Who won is never part of the label.
 
-This file explains the whole project: what is in it, how to run it, and what every part of the code does and why. The code itself lives in one notebook, `MOTM_predictor.ipynb`, and follows the same five phases as this guide.
+This file explains the whole project: what is in it, how to run it, and what every part of the notebook does and why. The model lives in one notebook, `MOTM_predictor.ipynb`, and follows the same five phases as this guide. How the dataset was built is explained separately in [DATASET.md](DATASET.md).
 
 ## Contents
 
@@ -21,17 +21,21 @@ This file explains the whole project: what is in it, how to run it, and what eve
 7. [Phase 4: Training and tuning](#phase-4-training-and-tuning)
 8. [Phase 5: Evaluation](#phase-5-evaluation)
 9. [Results](#results)
-10. [Limitations](#limitations)
-11. [Function reference](#function-reference)
-12. [Glossary](#glossary)
+10. [Compared with the first version](#compared-with-the-first-version)
+11. [Limitations](#limitations)
+12. [Function reference](#function-reference)
+13. [Glossary](#glossary)
 
 ## Project files
 
 | File | What it is |
 |---|---|
-| `MOTM_predictor.ipynb` | The whole project: data checks, features, baseline, models, evaluation and conclusions. Every section starts with a note on what it does and why, and every code cell has inline comments. |
-| `world_cup_team_statistics.csv` | The dataset: 256 team rows, 128 matches, 45 columns. |
-| `data/motm_dataset.csv` | **New, larger dataset:** 492 matches from 10 tournaments, 984 team rows, built by `pipeline/`. Everything about it, including why each decision was made, is in [DATASET.md](DATASET.md). The notebook has not been switched to it yet. |
+| `MOTM_predictor.ipynb` | The model: data checks, features, baseline, models, evaluation and conclusions. Every section starts with a note on what it does and why, and every code cell has inline comments. |
+| `data/motm_dataset.csv` | **The dataset the notebook uses:** 492 matches from 10 tournaments, 984 team rows, 79 columns. |
+| `DATASET.md` | How the dataset was built, where every column comes from, and the reason for every decision. |
+| `pipeline/` | The code that builds and checks the dataset (`python -m pipeline.build_dataset`, `python -m pipeline.validate`). |
+| `tests/` | Unit tests for the dataset pipeline (`python -m pytest`). |
+| `data/original/`, `world_cup_team_statistics.csv` | The files the project started from, kept for reference and for the comparison in DATASET.md. |
 | `README.md` | This guide. |
 
 ## How to run it
@@ -43,14 +47,14 @@ You need Python 3.9 or newer.
 python3 -m venv env
 source env/bin/activate
 
-# 2. Install the libraries the notebook imports
-pip install pandas numpy scikit-learn jupyter
+# 2. Install the libraries
+pip install -r requirements.txt
 
 # 3. Open the notebook, then choose "Run All"
 jupyter notebook MOTM_predictor.ipynb
 ```
 
-The notebook loads the CSV by a relative path, so keep the two files in the same folder. A full run takes a few seconds. Every random step uses the seed `42`, so the numbers are the same on every run.
+The notebook loads `data/motm_dataset.csv` by a relative path, so run it from the project folder. A full run takes about ten seconds. Every random step uses the seed `42`, so the numbers are the same on every run.
 
 To run it without opening a browser:
 
@@ -60,27 +64,42 @@ jupyter nbconvert --to notebook --execute --inplace MOTM_predictor.ipynb
 
 If any `assert` or "Self-check" cell fails, the run stops with an error at that cell. That is deliberate: see [Self-checks](#self-checks).
 
+The dataset is already in the repository. Rebuilding it is only needed to change it: see DATASET.md, section 5.
+
 ## The data
 
-Each match appears as **two rows**, one per team. The two rows mirror each other: if one says `Team = Russia, Opponent = Saudi Arabia`, the other says `Team = Saudi Arabia, Opponent = Russia`.
+`data/motm_dataset.csv` combines 10 tournaments, men's and women's:
 
-The label column is `Man of the Match`:
+| Tournament | Matches | | Tournament | Matches |
+|---|---|---|---|---|
+| World Cup 2018 | 64 | | Women's World Cup 2019 | 52 |
+| World Cup 2022 | 64 | | Women's World Cup 2023 | 64 |
+| Euro 2020 | 51 | | Women's Euro 2022 | 31 |
+| Euro 2024 | 51 | | Women's Euro 2025 | 31 |
+| Copa América 2024 | 32 | | | |
+| Africa Cup of Nations 2023 | 52 | | **Total** | **492** |
+
+Each match appears as **two rows**, one per team. The two rows mirror each other: if one says `team = Russia, opponent = Saudi Arabia`, the other says `team = Saudi Arabia, opponent = Russia`. Each row also carries the opponent's statistics, in columns that start with `opp_`.
+
+The label column is `man_of_the_match`:
 
 - `1` on the row of the team that supplied the award winner;
 - `0` on the other row.
 
-So each match has exactly one `1` and one `0`, and the label is balanced (128 of each) by construction.
+So each match has exactly one `1` and one `0`, and the label is balanced (492 of each) by construction.
 
-**The key idea of the project:** the real sample size is **128 matches**, not 256 independent rows. The two rows of a match are two views of one decision. Because of that, the data is *split* by match, *cross-validated* by match and *scored* by match.
+**The key idea of the project:** the real sample size is **492 matches**, not 984 independent rows. The two rows of a match are two views of one decision. Because of that, the data is *split* by match, *cross-validated* by match and *scored* by match.
 
 | Group of columns | Examples | Used as model input? |
 |---|---|---|
-| Shared match statistics | `Goal Scored`, `Ball Possession %`, `On-Target`, `Passes` | Yes (19 columns) |
-| The label | `Man of the Match` | Never. It is the answer key. |
-| Award details | `award_winner_team`, `award_winner_player` | Never. They contain the answer. |
-| Identifiers | `Team`, `Opponent`, `Date`, `match_id`, `year` | No. They say who played, not how. |
-| Source notes | `statistics_source`, `award_source`, `statistics_method` | No. Kept for auditing only. |
-| 2022-only statistics | `passes_completed`, `possession_in_contest_pct` | No. Empty for all of 2018. |
+| Match statistics | `attempts`, `on_target`, `possession_pct`, `passes` | Yes, as team-minus-opponent differences |
+| Score columns | `goals`, `own_goals`, `shootout_goals`, `xg` | Only in the "with goals" feature set |
+| The label | `man_of_the_match` | Never. It is the answer key. |
+| Award details | `award_team`, `award_player` | Never. They contain the answer. |
+| Identifiers | `team`, `opponent`, `match_date`, `match_id`, `tournament` | No. They say who played, not how. |
+| Source notes | `label_source`, `label_method`, `stats_source` | No. Kept for auditing only. |
+
+**Why this dataset and not the original 128-match file:** with 26 test matches, one match was worth almost 4 percentage points, so no comparison could be trusted. Building the new file also showed that 6 of the 64 labels for 2018 in the original file were wrong. The full story is in DATASET.md.
 
 ## Phase 1: Data audit
 
@@ -88,7 +107,7 @@ So each match has exactly one `1` and one `0`, and the label is balanced (128 of
 
 ### 1.1 Load and look
 
-`pd.read_csv` reads the file into a table. The cell prints the shape (`(256, 45)`), the number of matches (128), the rows per tournament (128 each, which is 64 matches each) and the label counts (128 ones, 128 zeros).
+`pd.read_csv` reads the file into a table. The cell prints the shape (`(984, 79)`), the number of matches (492), the matches per tournament and the label counts (492 ones, 492 zeros).
 
 ### 1.2 Structure checks
 
@@ -96,65 +115,69 @@ A series of `assert` statements. Each one states a rule and stops the notebook i
 
 ```python
 match_check = df.groupby("match_id").agg(
-    rows=(TARGET, "size"),            # how many rows the match has
-    positive_labels=(TARGET, "sum"),  # how many of them are labelled 1
-    years=("year", "nunique"),        # how many different years appear
+    rows=(TARGET, "size"),                  # how many rows the match has
+    positive_labels=(TARGET, "sum"),        # how many of them are labelled 1
+    tournaments=("tournament", "nunique"),  # how many different tournaments appear
 )
 assert (match_check["rows"] == 2).all()             # exactly two teams per match
 assert (match_check["positive_labels"] == 1).all()  # exactly one team supplied the winner
 ```
 
-It also checks that the key columns have no gaps, that the label is only ever 0 or 1, that no team appears twice in a match, and that the two rows of every match name each other as opponent.
+It also checks that the key columns have no gaps, that the label is only ever 0 or 1, that no team appears twice in a match, that the two rows of every match name each other as opponent, and that each row's `opp_` statistics are the other row's own statistics.
 
 **Why:** if one match had a missing row or two winners, the match-level scoring later would be wrong without any visible error. An assert turns a silent problem into a loud one.
 
-### 1.3 Missing values and source differences
+### 1.3 Missing values, sources and differences between tournaments
 
-`df.isna().sum()` counts the gaps per column. `pd.crosstab(df["year"], df[column])` shows, for each source column, which values appear in which year.
+The cell counts the gaps per column, confirms that every row has the same statistics source, shows how each label was matched to its team, compares a few statistics across tournaments, and shows how often the award went to the side that scored more, per gender.
 
 **What it found:**
 
-- Several columns are empty for all 128 rows of 2018 (the 2022-only statistics).
-- Every source column has one value for 2018 and a different one for 2022. The two tournaments came from different sources.
-- Possession was measured differently: whole numbers from 25 to 75 in 2018, decimals from 15.82 to 84.18 in 2022, because the 2022 method removes an "in contest" share.
-
-**What follows from it:** only statistics recorded in both years are used, and the final results are reported per year as well as overall.
+- The only gaps are expected ones: `first_goal_minute` is empty for the 301 team rows that did not score. No statistic has a gap.
+- Every row was counted from StatsBomb events with the same rules, so the problem of the first version (2018 and 2022 measuring possession differently) is gone.
+- 455 of the 492 labels were matched by an exact name, 32 by a close name, 4 by country and 1 by hand.
+- The women's game looks a little different: lower pass accuracy (71 to 75% against 78 to 83%), and the award goes to the side that scored more more often (82% against 70%).
 
 ## Phase 2: Features and split
 
 ### 2.1 Feature lists
 
-A "feature" is an input column. The notebook defines two lists:
+A "feature" is an input column. Each statistic is turned into a **difference** between the team and its opponent:
 
 ```python
-FEATURES_WITH_GOALS = [...19 shared statistics...]
-SCORE_LEAK_COLUMNS = ["Goal Scored", "Goals in PSO", "Own goals"]
-FEATURES_NO_GOALS = [c for c in FEATURES_WITH_GOALS if c not in SCORE_LEAK_COLUMNS]
+for stat in STATS:
+    df[f"{stat}_diff"] = df[stat] - df[f"opp_{stat}"]
+```
+
+**Why differences:** the award is a comparison between the two teams, so what matters is "5 more shots than the opponent", not "12 shots". The two rows of a match become exact mirrors (+5 and −5), which an assert checks. And 27 differences are fewer inputs than 54 raw columns.
+
+The notebook then defines two lists:
+
+```python
+FEATURES_WITH_GOALS = [f"{stat}_diff" for stat in STATS]   # 27 columns
+SCORE_LEAK_COLUMNS = ["goals_diff", "own_goals_diff", "shootout_goals_diff", "xg_diff"]
+FEATURES_NO_GOALS = [c for c in FEATURES_WITH_GOALS if c not in SCORE_LEAK_COLUMNS]  # 23
 ```
 
 **Why two lists:** the award usually goes to the side that scored more, so goals nearly reveal the answer. A model that sees goals mostly learns "who scored more".
 
 | Feature set | Columns | What it tests |
 |---|---|---|
-| with goals | all 19 | How well the award can be predicted with everything available |
-| no goals | 16 (the 19 minus the three score columns) | Whether **how a team played** predicts the award |
+| with goals | all 27 | How well the award can be predicted with everything available |
+| no goals | 23 (the 27 minus the four score columns) | Whether **how a team played** predicts the award |
 
-The **no-goals** model is the main one. It is expected to score *lower*, because goals make the task easier. It is the main model because it asks the more interesting question, not because it is more accurate.
+The **no-goals** model is the main one, because it asks the more interesting question. `xg` (expected goals) goes with the score columns because it measures chance quality and tracks the scoreline closely. (Section 5.5 shows that this is still not enough to keep the score out.)
 
-`Goals in PSO` is dropped because shootout goals show who went through. `Own goals` is dropped because it is part of the scoreline.
-
-The second list is built from the first, so the two can never drift apart. Asserts confirm that the label is in neither list, no column is repeated, and every column exists in the file.
-
-`pd.to_numeric(..., errors="coerce")` then makes sure every feature is a number. Anything unreadable becomes `NaN` (a marked gap) instead of crashing. The data turns out to have no gaps.
+Left out of both sets: `passes_completed` (already covered by `passes` and `pass_accuracy_pct`) and `first_goal_minute` (empty for teams that did not score, and part of the scoreline).
 
 ### 2.2 The split by match
 
 ```python
 def split_by_match(frame, test_size=0.20, random_state=RANDOM_STATE):
-    match_meta = frame[["match_id", "year"]].drop_duplicates("match_id")
+    match_meta = frame[["match_id", "tournament"]].drop_duplicates("match_id")
     train_ids, test_ids = train_test_split(
         match_meta["match_id"], test_size=test_size,
-        random_state=random_state, stratify=match_meta["year"],
+        random_state=random_state, stratify=match_meta["tournament"],
     )
     train = frame[frame["match_id"].isin(train_ids)].copy()
     test = frame[frame["match_id"].isin(test_ids)].copy()
@@ -163,22 +186,22 @@ def split_by_match(frame, test_size=0.20, random_state=RANDOM_STATE):
 
 How it works, step by step:
 
-1. Make a table with one line per match (its id and its year).
+1. Make a table with one line per match (its id and its tournament).
 2. Split the list of **match ids** 80/20, not the rows.
 3. Pull back the team rows for each side. Both rows of a match share its id, so they land on the same side.
 
-| | Matches | Team rows | Per year |
-|---|---|---|---|
-| Training | 102 | 204 | 51 + 51 |
-| Test | 26 | 52 | 13 + 13 |
+| | Matches | Team rows |
+|---|---|---|
+| Training | 393 | 786 |
+| Test | 99 | 198 |
 
 **Why split by match:** the two rows of a match mirror each other. If one went to training and the other to testing, the model would have seen the opponent's side of a test match, which is peeking at the answer.
 
-**Why `stratify`:** it keeps the 2018/2022 balance equal on both sides, so the test set cannot end up mostly one tournament by chance.
+**Why `stratify` by tournament:** it keeps each tournament's share equal on both sides (for example 13 test matches from each World Cup and 6 from each Women's Euro), so the test set cannot end up mostly one competition by chance.
 
 A country can appear on both sides (Brazil in a training match and a different Brazil match in the test set). That is fine. It is the *match* that must not be shared.
 
-**What 26 test matches means:** one match is worth 1 / 26 ≈ **3.85 percentage points** of accuracy. A gap of one or two matches between methods is noise.
+**What 99 test matches means:** one match is worth about **1 percentage point** of accuracy (it was 3.85 with the old file). A gap of one or two matches is still noise, but a gap of five or more means something.
 
 ## Phase 3: Baseline
 
@@ -191,7 +214,7 @@ The question is "which of the two teams?", so there must be exactly one pick per
 3. Keep the top row of each match as the pick.
 4. Find the true answer (the row labelled 1) and compare.
 
-It returns one row per match with `predicted_team`, `selected_score`, `actual_team`, `year` and `correct`. `match_accuracy` is the share of `correct` matches.
+It returns one row per match with `predicted_team`, `selected_score`, `actual_team`, `tournament`, `gender` and `correct`. `match_accuracy` is the share of `correct` matches.
 
 **Why not ordinary row accuracy:** scoring rows one at a time allows impossible answers, such as predicting `1` for both teams of a match. Comparing the two scores inside a match forces exactly one winner.
 
@@ -217,17 +240,17 @@ Sorting by several columns compares them one after another, the way a dictionary
 
 The tie-break chain belongs to the baseline only. The models learn for themselves how much each statistic matters.
 
-`drawn_match_ids` returns the matches where both teams scored the same number of goals. Those are the matches goals cannot decide.
+`drawn_match_ids` returns the matches where both teams scored the same number of goals (after extra time; a shoot-out does not count). Those are the matches goals cannot decide.
 
 ### 3.3 Baseline on the training matches
 
-The rule is right on **90.2%** of the 102 training matches, and on **12 of the 20** drawn ones. Its test score is computed in Phase 5, on the same 26 matches as the models and with draws included. Leaving draws out would let the rule skip its hardest cases.
+The rule is right on **85.2%** of the 393 training matches, and on **41 of the 88** drawn ones, which is a coin flip. There are now enough draws (88 against 20 before) to test whether a model can do better when the score is level. The rule's test score is computed in Phase 5, on the same matches as the models and with draws included.
 
 ## Phase 4: Training and tuning
 
 ### 4.1 The three models
 
-They run from simple to more flexible, to test whether extra flexibility helps on a small dataset.
+They run from simple to more flexible, to test whether extra flexibility helps.
 
 | Model | How it decides | Preparation steps |
 |---|---|---|
@@ -264,7 +287,7 @@ A setting ("hyperparameter") controls how flexible a model is. Too rigid and the
 
 Cross-validation (CV) chooses settings **without touching the test set**:
 
-1. Divide the 102 training matches into 5 folds of about 20 matches. Both rows of a match stay in the same fold (`GroupKFold` with `groups=match_id`).
+1. Divide the 393 training matches into 5 folds of about 79 matches. Both rows of a match stay in the same fold (`GroupKFold` with `groups=match_id`).
 2. Hold out one fold and train on the other four.
 3. Rotate until every fold has been held out once.
 4. Average the 5 scores. That is the setting's CV score.
@@ -295,7 +318,7 @@ The function returns one row per (model, setting) with `cv_mean`, `cv_std` and t
 
 `best_settings` keeps, for each model, the setting with the highest `cv_mean`. Exact ties (compared with `np.isclose`, which handles decimals safely) go to the simpler setting.
 
-`fit_best` then trains each model with its winning setting on **all 102** training matches. During CV each model only ever saw four fifths of the training data, so the final model is refitted on all of it.
+`fit_best` then trains each model with its winning setting on **all 393** training matches. During CV each model only ever saw four fifths of the training data, so the final model is refitted on all of it.
 
 ### 4.5 and 4.6 Running it
 
@@ -303,28 +326,30 @@ The search runs twice, once per feature set. The model with the best CV score in
 
 | Feature set | Model | Best setting | CV mean | CV std |
 |---|---|---|---|---|
-| with goals | Logistic regression | `C = 0.01` | 0.874 | 0.115 |
-| with goals | Decision tree | `max_depth = 2`, `min_samples_leaf = 10` | 0.833 | 0.066 |
-| with goals | KNN | `k = 11` | 0.774 | 0.050 |
-| no goals | Logistic regression | `C = 10` | 0.688 | 0.111 |
-| no goals | KNN | `k = 3` | 0.675 | 0.147 |
-| no goals | Decision tree | `max_depth = 3`, `min_samples_leaf = 10` | 0.598 | 0.159 |
+| with goals | Decision tree | `max_depth = 6`, `min_samples_leaf = 5` | 0.898 | 0.024 |
+| with goals | Logistic regression | `C = 100` | 0.878 | 0.032 |
+| with goals | KNN | `k = 15` | 0.789 | 0.039 |
+| no goals | Logistic regression | `C = 1` | 0.830 | 0.025 |
+| no goals | Decision tree | `max_depth = 6`, `min_samples_leaf = 10` | 0.825 | 0.062 |
+| no goals | KNN | `k = 15` | 0.649 | 0.035 |
 
-Logistic regression wins in both sets, so **logistic regression (no goals)** is the main model. (`C = 10` and `C = 100` tied exactly on the no-goals set, and the tie rule kept the simpler `C = 10`.)
+The decision tree is selected for the with-goals set and **logistic regression (no goals)** is the main model.
 
-`cv_std` is the spread between the 5 folds. It is not a confidence interval. Each fold has about 20 matches, so one match moves a fold's score by about 5 points.
+`cv_std` is the spread between the 5 folds. It is not a confidence interval. Each fold now has about 79 matches, so one match moves a fold's score by about 1 point (it was 5 with the old file), and the spreads are 0.02 to 0.06 instead of 0.11 to 0.16.
+
+Logistic regression barely changes between `C = 0.1` and `C = 100` (0.81 to 0.83), so the exact setting does not matter much. KNN is clearly the weakest: with 23 features, the "nearest" neighbours are not very near.
 
 ## Phase 5: Evaluation
 
-This is the first and only time the 26 test matches are used. Whatever the numbers are, nothing is adjusted afterwards.
+This is the first and only time the 99 test matches are used. Whatever the numbers are, nothing is adjusted afterwards.
 
 ### 5.1 The results table
 
-The baseline and all six tuned models are graded on the same 26 matches by `match_predictions`. `summarise` turns each comparison into one table line (correct matches, total, accuracy). Each model is given exactly the feature columns it was trained on.
+The baseline and all six tuned models are graded on the same 99 matches by `match_predictions`. `summarise` turns each comparison into one table line (correct matches, total, accuracy). Each model is given exactly the feature columns it was trained on.
 
-### 5.2 By tournament and on draws
+### 5.2 By tournament, by gender and on draws
 
-`breakdown` counts each method's correct picks in 2018, in 2022 (13 test matches each) and on the 8 drawn test matches.
+`breakdown` gives each method's share of correct picks for women's matches, men's matches and the 25 drawn test matches. A second table counts correct picks per tournament (6 to 13 test matches each, so these are hints only).
 
 ### 5.3 The main model's mistakes
 
@@ -339,57 +364,103 @@ Two views, both measured on **training data only**:
 
 This part is exploratory. Statistics that move together (attempts, shots on target, corners) share importance between them, and a weight shows an association, not a cause.
 
+### 5.5 Do the goals sneak back in?
+
+The two strongest statistics in 5.4 are shots on target and saves. A team's goals are roughly its shots on target minus the ones the other goalkeeper saved, so:
+
+> goal difference ≈ `on_target_diff` + `saves_diff`
+
+The cell measures this: the rebuilt goal difference has a correlation of **0.976** with the real one and is **exactly equal in 83% of rows**. So the no-goals model can still see the score, just not in a column called goals. The first version had the same hole (it also used `On-Target` and `Saves`); with 26 test matches it was not visible.
+
+### 5.6 Leave one tournament out
+
+For each tournament, the main model (with the setting CV chose) is trained on the other 9 and scored on all matches of the one left out. The baseline is scored on the same matches. This tests whether what the model learned **transfers** to a competition it has never seen, with a different award panel. It runs after the final results, changes no settings, and scores each match exactly once.
+
 ## Results
 
-### Test set (26 matches)
+### Test set (99 matches)
 
 | Method | With goals | No goals |
 |---|---|---|
-| Baseline rule | 21/26 (80.8%) | n/a |
-| Logistic regression | 19/26 (73.1%) | **18/26 (69.2%)** (main model) |
-| Decision tree | 18/26 (69.2%) | 13/26 (50.0%) |
-| KNN | 17/26 (65.4%) | 11/26 (42.3%) |
+| Baseline rule | 84/99 (84.8%) | n/a |
+| Logistic regression | **88/99 (88.9%)** | **84/99 (84.8%)** (main model) |
+| Decision tree | 83/99 (83.8%) (selected by CV) | 75/99 (75.8%) |
+| KNN | 78/99 (78.8%) | 65/99 (65.7%) |
 
-### Breakdown
+### Breakdown (share of matches picked correctly)
 
-| Method | 2018 (/13) | 2022 (/13) | Draws (/8) |
+| Method | Women's | Men's | Draws (25) |
 |---|---|---|---|
-| Baseline rule | 11 | 10 | 4 |
-| Logistic regression (with goals) | 11 | 8 | 3 |
-| Decision tree (with goals) | 10 | 8 | 2 |
-| KNN (with goals) | 8 | 9 | 3 |
-| Logistic regression (no goals) | 11 | 7 | 3 |
-| Decision tree (no goals) | 6 | 7 | 3 |
-| KNN (no goals) | 6 | 5 | 2 |
+| Baseline rule | 0.889 | 0.825 | 0.48 |
+| Logistic regression (with goals) | 0.944 | 0.857 | 0.64 |
+| Decision tree (with goals) | 0.806 | 0.857 | 0.48 |
+| KNN (with goals) | 0.806 | 0.778 | 0.44 |
+| Logistic regression (no goals) | 0.889 | 0.825 | 0.48 |
+| Decision tree (no goals) | 0.750 | 0.762 | 0.40 |
+| KNN (no goals) | 0.778 | 0.587 | 0.44 |
+
+### Leave one tournament out (main model against the baseline)
+
+| Held-out tournament | Matches | Main model | Baseline |
+|---|---|---|---|
+| World Cup 2018 | 64 | 0.797 | 0.828 |
+| World Cup 2022 | 64 | 0.859 | 0.906 |
+| Euro 2020 | 51 | 0.765 | 0.882 |
+| Euro 2024 | 51 | 0.882 | 0.843 |
+| Copa América 2024 | 32 | 0.844 | 0.781 |
+| Africa Cup of Nations 2023 | 52 | 0.712 | 0.788 |
+| Women's World Cup 2019 | 52 | 0.942 | 0.904 |
+| Women's World Cup 2023 | 64 | 0.906 | 0.828 |
+| Women's Euro 2022 | 31 | 0.806 | 0.871 |
+| Women's Euro 2025 | 31 | 0.871 | 0.871 |
+| **All (weighted by matches)** | **492** | **0.839** | **0.851** |
 
 ### What the results say
 
-1. **No model beat the baseline.** The rule got 21 of 26 and the best model got 19. Two matches is within the noise of a 26-match test, so the rule cannot be called truly better, but the models added nothing measurable on top of it.
-2. **Goals carry most of the answer.** With goals, every model reached 17 to 19. The extra statistics did not improve on "pick the team that scored more".
-3. **How a team played still says something.** The main model never saw a goal and still picked 18 of 26, where a coin flip would expect 13. Its strongest signal was shots on target. With 26 matches this is a hint, not proof.
-4. **More flexibility did not help.** Without goals, the tree (13/26) and KNN (11/26) did no better than a coin flip. KNN scored 0.67 in CV and 0.42 on the test matches, which shows how unstable results are on data this small.
-5. **Draws stayed hard.** On the 8 drawn test matches the baseline got 4 and the main model got 3.
-6. **2018 went better than 2022** for the main model (11/13 against 7/13). The tournaments were measured differently and 13 matches is very few, so no cause is read into the gap.
+1. **One model beat the baseline, but CV did not pick it.** Logistic regression with goals got 88 of 99, four more than the rule: the first time any model in this project has beaten the baseline. CV selected the decision tree for that set (83/99), and the rule is to trust CV, not the test set.
+2. **The main model ties the baseline, and 5.5 explains why.** Without goals, logistic regression got 84 of 99, exactly the rule's score, because shots on target and saves together rebuild the goal difference.
+3. **Simple beats flexible.** Without goals, logistic regression (84) beat the tree (75) and KNN (65).
+4. **Draws are still the hard part.** On the 25 drawn test matches the rule and the main model each got 12. Only logistic regression with goals did better (16).
+5. **The model transfers about as well as the rule.** Leave-one-tournament-out: 83.9% against 85.1%. It beat the rule on 4 tournaments, tied 1 and lost 5; it struggled most on the Africa Cup of Nations (71%) and Euro 2020 (77%).
+6. **Women's matches are easier to call** (89% against 83% for the main model), because there the award goes to the side that scored more more often.
 
 ### What the main model leaned on
 
-| Statistic | Permutation importance | Weight |
+| Statistic (difference) | Permutation importance | Weight |
 |---|---|---|
-| On-Target | 0.126 (highest) | +0.990 (largest positive) |
-| Ball Possession % | 0.054 | −0.797 (largest negative) |
-| Corners | 0.013 | +0.374 |
-| Free Kicks | 0.015 | +0.342 |
-| Blocked | 0.022 | −0.447 |
+| Shots on target | 0.380 (highest) | +5.745 (largest positive) |
+| Saves | 0.209 | +4.951 |
+| Attempts | 0.100 | +1.430 |
+| Key passes | 0.083 | +1.251 |
+| Off target | 0.064 | −1.176 (largest negative) |
+| Blocked | 0.044 | −0.980 |
+| Possession | 0.041 | −0.848 |
 
-The negative possession weight does not mean having the ball hurts a team. It means that, among teams with the same shots, passes and corners, the one with more possession was less often the award side.
+Attempts, on target, off target and blocked add up (attempts = on + off + blocked), so their weights have to be read together: more shots is good, but *missed* shots count for less than shots on target. The negative possession weight does not mean having the ball hurts a team; among teams with the same shots, the one with more possession was less often the award side.
+
+## Compared with the first version
+
+| | First version | This version |
+|---|---|---|
+| Data | 2 World Cups, 128 matches, two FIFA sources | 10 tournaments, 492 matches, one source |
+| Matches (train / test) | 102 / 26 | 393 / 99 |
+| One test match is worth | 3.85 points | 1.01 points |
+| Wrong labels | 6 in 2018, not known at the time | corrected |
+| Features | 19 raw team statistics | 27 team-minus-opponent differences |
+| Baseline (test) | 21/26 (80.8%) | 84/99 (84.8%) |
+| Main model, no goals (test) | 18/26 (69.2%) | 84/99 (84.8%) |
+| Best model with goals (test) | 19/26 (73.1%) | 88/99 (88.9%) |
+| CV fold spread (no goals) | 0.11 to 0.16 | 0.02 to 0.06 |
 
 ## Limitations
 
-- **Small test set.** 26 matches, so one match is 3.85 points. Gaps of one or two matches are noise.
-- **Two different sources.** Shared column names do not guarantee that 2018 and 2022 measured the same thing in the same way. Possession is the clear example.
-- **Label sources.** The 2018 labels come from a supplied statistics file and the 2022 labels from an online list. They should be checked against official records before any use beyond coursework.
-- **No per-90 scaling.** Matches with extra time have larger raw counts, and there is no minutes column to correct for it.
+- **The no-goals model is not goal-free.** Shots on target and saves rebuild the scoreline (5.5). Its result measures "statistics including a disguised score", not "how a team played".
+- **Different award panels.** FIFA, UEFA, CONMEBOL and CAF choose the winner their own way, and leave-one-tournament-out accuracy ranges from 71% to 94%.
+- **Statistics are computed from events.** They differ slightly from official website figures, but they are consistent across all rows (DATASET.md, section 7).
+- **No physical data.** Distance covered is not in StatsBomb's open data.
 - **After the match, team only.** The model needs full-time statistics and picks the team, not the player.
+
+**Next step:** a truly goal-free feature set that also drops `saves_diff` (or `on_target_diff`), to answer "does how a team played predict the award?" honestly.
 
 ## Function reference
 
@@ -397,7 +468,7 @@ All of these are defined in the notebook, in the phase shown.
 
 | Function | Phase | What it does |
 |---|---|---|
-| `split_by_match(frame)` | 2 | Splits whole matches 80/20, stratified by year. Returns `(train, test)`. |
+| `split_by_match(frame)` | 2 | Splits whole matches 80/20, stratified by tournament. Returns `(train, test)`. |
 | `match_predictions(frame, scores)` | 3 | Picks the higher-scoring team per match and grades it. One row per match. |
 | `match_accuracy(frame, scores)` | 3 | Share of matches picked correctly. |
 | `baseline_scores(frame, seed)` | 3 | The hand-written rule: 1 for the team it picks, 0 for the other. |
@@ -409,9 +480,9 @@ All of these are defined in the notebook, in the phase shown.
 | `best_settings(search_results)` | 4 | The winning setting per model. |
 | `fit_best(train, features, best)` | 4 | Refits each winner on all training matches. |
 | `summarise(name, comparison)` | 5 | One line of the results table. |
-| `breakdown(comparison)` | 5 | Correct picks per year and on draws. |
+| `breakdown(comparison)` | 5 | Share of correct picks per gender and on draws. |
 
-Constants: `DATASET_PATH`, `TARGET`, `RANDOM_STATE`, `FEATURES_WITH_GOALS`, `SCORE_LEAK_COLUMNS`, `FEATURES_NO_GOALS`, `FEATURE_SETS`, `BASELINE_ORDER`, `GRIDS`.
+Constants: `DATASET_PATH`, `TARGET`, `RANDOM_STATE`, `STATS`, `FEATURES_WITH_GOALS`, `SCORE_LEAK_COLUMNS`, `FEATURES_NO_GOALS`, `FEATURE_SETS`, `BASELINE_ORDER`, `GRIDS`.
 
 ### Self-checks
 
@@ -426,22 +497,28 @@ Four cells titled "Self-check" run the functions on tiny hand-made matches where
 
 If a check fails, the notebook stops there, so a mistake in a function cannot quietly reach the results.
 
+The dataset pipeline has its own unit tests in `tests/` (`python -m pytest`).
+
 ## Glossary
 
 | Term | Meaning |
 |---|---|
 | Feature | An input column the model learns from |
-| Label / target | The answer column (`Man of the Match`) |
-| Training set | The matches the model learns from (102) |
-| Test set | The matches held back for the final, one-time exam (26) |
+| Difference feature | A team's statistic minus its opponent's, e.g. `attempts_diff` |
+| Label / target | The answer column (`man_of_the_match`) |
+| Training set | The matches the model learns from (393) |
+| Test set | The matches held back for the final, one-time exam (99) |
 | Data leakage | Information about the answer reaching the model when it should not |
+| Proxy leak | A leak through other columns that together rebuild the answer, like shots on target + saves rebuilding goals |
 | Baseline | A simple rule with no training, used as the bar to beat |
 | Hyperparameter | A setting chosen before training, such as `C`, `max_depth` or `k` |
 | Overfitting | Memorising the training data instead of learning a pattern that carries over |
 | Cross-validation | Scoring a setting by training and checking on rotating parts of the training set |
 | Fold | One of the parts the training set is divided into for cross-validation |
+| Stratify | Keeping each group's share (here: each tournament's) the same on both sides of a split |
+| Leave one group out | Testing on a whole group (here: a tournament) the model never trained on |
 | Pipeline | Preparation steps and a model chained into one object |
 | Imputer | A step that fills in missing values |
 | Scaling | Putting every column on a similar scale (subtract the mean, divide by the spread) |
 | Permutation importance | How much a model's score drops when one column is shuffled |
-| Match accuracy | The share of matches where the picked team supplied the Man of the Match |
+| Match accuracy | The share of matches where the picked team supplied the Player of the Match |
