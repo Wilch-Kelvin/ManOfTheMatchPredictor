@@ -31,6 +31,7 @@ This file explains the whole project: what is in it, how to run it, and what eve
 |---|---|
 | `MOTM_predictor.ipynb` | The whole project: data checks, features, baseline, models, evaluation and conclusions. Every section starts with a note on what it does and why, and every code cell has inline comments. |
 | `world_cup_team_statistics.csv` | The dataset: 256 team rows, 128 matches, 45 columns. |
+| `data/motm_dataset.csv` | **New, larger dataset:** 492 matches from 10 tournaments, 984 team rows, built by `pipeline/`. Everything about it, including why each decision was made, is in [DATASET.md](DATASET.md). The notebook has not been switched to it yet. |
 | `README.md` | This guide. |
 
 ## How to run it
