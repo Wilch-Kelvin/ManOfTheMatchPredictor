@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 530" width="1300" height="530" font-family="Arial, Helvetica, sans-serif">
+<title>Method overview: data, audit, features, split by match, tuning on training matches, evaluation on test matches</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#595959"/></marker>
+<clipPath id="c0"><rect x="20" y="20" width="390" height="205" rx="14"/></clipPath>
+<clipPath id="c1"><rect x="455" y="20" width="390" height="205" rx="14"/></clipPath>
+<clipPath id="c2"><rect x="890" y="20" width="390" height="205" rx="14"/></clipPath>
+<clipPath id="c3"><rect x="20" y="305" width="390" height="205" rx="14"/></clipPath>
+<clipPath id="c4"><rect x="455" y="305" width="390" height="205" rx="14"/></clipPath>
+<clipPath id="c5"><rect x="890" y="305" width="390" height="205" rx="14"/></clipPath>
+</defs><rect width="1300" height="530" fill="#ffffff"/>
+<rect x="20" y="20" width="390" height="205" rx="14" fill="#f6f6f6"/>
+<rect x="20" y="20" width="7" height="205" fill="#C00000" clip-path="url(#c0)"/>
+<rect x="20" y="20" width="390" height="205" rx="14" fill="none" stroke="#bfbfbf" stroke-width="1.5"/>
+<text x="46" y="64" font-size="25" font-weight="bold" fill="#191919">1  Data</text>
+<text x="46" y="108" font-size="22" fill="#333333">10 tournaments, 492 matches</text>
+<text x="46" y="139" font-size="22" fill="#333333">984 team rows (two per match)</text>
+<text x="46" y="170" font-size="22" fill="#333333">StatsBomb event statistics</text>
+<text x="46" y="201" font-size="22" fill="#333333">label: Player of the Match</text>
+<line x1="415" y1="122.5" x2="450" y2="122.5" stroke="#595959" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="455" y="20" width="390" height="205" rx="14" fill="#f6f6f6"/>
+<rect x="455" y="20" width="7" height="205" fill="#C00000" clip-path="url(#c1)"/>
+<rect x="455" y="20" width="390" height="205" rx="14" fill="none" stroke="#bfbfbf" stroke-width="1.5"/>
+<text x="481" y="64" font-size="25" font-weight="bold" fill="#191919">2  Audit</text>
+<text x="481" y="108" font-size="22" fill="#333333">asserts: two mirrored rows and</text>
+<text x="481" y="139" font-size="22" fill="#333333">exactly one label 1 per match</text>
+<text x="481" y="170" font-size="22" fill="#333333">missing values, label sources</text>
+<text x="481" y="201" font-size="22" fill="#333333">checked before any modelling</text>
+<line x1="850" y1="122.5" x2="885" y2="122.5" stroke="#595959" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="890" y="20" width="390" height="205" rx="14" fill="#f6f6f6"/>
+<rect x="890" y="20" width="7" height="205" fill="#C00000" clip-path="url(#c2)"/>
+<rect x="890" y="20" width="390" height="205" rx="14" fill="none" stroke="#bfbfbf" stroke-width="1.5"/>
+<text x="916" y="64" font-size="25" font-weight="bold" fill="#191919">3  Features</text>
+<text x="916" y="108" font-size="22" fill="#333333">team minus opponent differences</text>
+<text x="916" y="139" font-size="22" fill="#333333">with goals: 27 features</text>
+<text x="916" y="170" font-size="22" fill="#333333">no goals: 23 (main set)</text>
+<text x="916" y="201" font-size="22" fill="#333333">answer columns never used</text>
+<rect x="20" y="305" width="390" height="205" rx="14" fill="#f6f6f6"/>
+<rect x="20" y="305" width="7" height="205" fill="#C00000" clip-path="url(#c3)"/>
+<rect x="20" y="305" width="390" height="205" rx="14" fill="none" stroke="#bfbfbf" stroke-width="1.5"/>
+<text x="46" y="349" font-size="25" font-weight="bold" fill="#191919">4  Split by match</text>
+<text x="46" y="393" font-size="22" fill="#333333">393 training / 99 test matches</text>
+<text x="46" y="424" font-size="22" fill="#333333">stratified by tournament</text>
+<text x="46" y="455" font-size="22" fill="#333333">a match's two rows stay together</text>
+<text x="46" y="486" font-size="22" fill="#333333">test set held out until step 6</text>
+<line x1="415" y1="407.5" x2="450" y2="407.5" stroke="#595959" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="455" y="305" width="390" height="205" rx="14" fill="#f6f6f6"/>
+<rect x="455" y="305" width="7" height="205" fill="#C00000" clip-path="url(#c4)"/>
+<rect x="455" y="305" width="390" height="205" rx="14" fill="none" stroke="#bfbfbf" stroke-width="1.5"/>
+<text x="481" y="349" font-size="25" font-weight="bold" fill="#191919">5  Tune (training only)</text>
+<text x="481" y="393" font-size="22" fill="#333333">Pipeline: impute, scale, model</text>
+<text x="481" y="424" font-size="22" fill="#333333">logistic regression, tree, KNN</text>
+<text x="481" y="455" font-size="22" fill="#333333">GridSearchCV + GroupKFold(5)</text>
+<text x="481" y="486" font-size="22" fill="#333333">scored by match accuracy</text>
+<line x1="850" y1="407.5" x2="885" y2="407.5" stroke="#595959" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="890" y="305" width="390" height="205" rx="14" fill="#f6f6f6"/>
+<rect x="890" y="305" width="7" height="205" fill="#C00000" clip-path="url(#c5)"/>
+<rect x="890" y="305" width="390" height="205" rx="14" fill="none" stroke="#bfbfbf" stroke-width="1.5"/>
+<text x="916" y="349" font-size="25" font-weight="bold" fill="#191919">6  Evaluate (test, once)</text>
+<text x="916" y="393" font-size="22" fill="#333333">compared with a baseline rule</text>
+<text x="916" y="424" font-size="22" fill="#333333">accuracy, precision, recall, F1</text>
+<text x="916" y="455" font-size="22" fill="#333333">ROC-AUC, log loss, Brier score</text>
+<text x="916" y="486" font-size="22" fill="#333333">leave-one-tournament-out check</text>
+<path d="M1085.0,230 L1085.0,265.0 L215.0,265.0 L215.0,300" fill="none" stroke="#595959" stroke-width="2.5" marker-end="url(#a)"/>
+</svg>
