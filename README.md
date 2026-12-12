@@ -31,7 +31,7 @@ This file explains the whole project: what is in it, how to run it, and what eve
 | File | What it is |
 |---|---|
 | `MOTM_predictor.ipynb` | The model: data checks, features, baseline, models, evaluation and conclusions. Every section starts with a note on what it does and why, and every code cell has inline comments. |
-| `data/motm_dataset.csv` | **The dataset the notebook uses:** 492 matches from 10 tournaments, 984 team rows, 79 columns. |
+| `motm_dataset.csv` | **The dataset the notebook uses:** 492 matches from 10 tournaments, 984 team rows, 79 columns. It sits next to the notebook so both can be uploaded to one Colab folder. `python -m pipeline.build_dataset` writes a fresh copy to `data/motm_dataset.csv`. |
 | `DATASET.md` | How the dataset was built, where every column comes from, and the reason for every decision. |
 | `pipeline/` | The code that builds and checks the dataset (`python -m pipeline.build_dataset`, `python -m pipeline.validate`). |
 | `tests/` | Unit tests for the dataset pipeline (`python -m pytest`). |
@@ -54,7 +54,7 @@ pip install -r requirements.txt
 jupyter notebook MOTM_predictor.ipynb
 ```
 
-The notebook loads `data/motm_dataset.csv` by a relative path, so run it from the project folder. A full run takes about ten seconds. Every random step uses the seed `42`, so the numbers are the same on every run.
+The notebook loads `motm_dataset.csv` by a relative path, so run it from the project folder (in Colab, upload the notebook and the CSV to the same folder). A full run takes about ten seconds. Every random step uses the seed `42`, so the numbers are the same on every run.
 
 To run it without opening a browser:
 
@@ -68,7 +68,7 @@ The dataset is already in the repository. Rebuilding it is only needed to change
 
 ## The data
 
-`data/motm_dataset.csv` combines 10 tournaments, men's and women's:
+`motm_dataset.csv` combines 10 tournaments, men's and women's:
 
 | Tournament | Matches | | Tournament | Matches |
 |---|---|---|---|---|
@@ -283,61 +283,65 @@ A setting ("hyperparameter") controls how flexible a model is. Too rigid and the
 
 `simplicity_key` returns a sort key where lower means simpler: smaller `C`, shallower tree with larger leaves, larger `k`. It is used only to break an exact tie.
 
-### 4.3 Grouped 5-fold cross-validation
+### 4.3 Grouped 5-fold cross-validation with `GridSearchCV`
 
-Cross-validation (CV) chooses settings **without touching the test set**:
+Cross-validation (CV) chooses settings **without touching the test set**. The notebook uses scikit-learn's `GridSearchCV`, which runs k-fold CV for every setting in the grid:
 
-1. Divide the 393 training matches into 5 folds of about 79 matches. Both rows of a match stay in the same fold (`GroupKFold` with `groups=match_id`).
+1. Divide the 393 training matches into 5 folds of about 79 matches. Both rows of a match stay in the same fold (`GroupKFold`, with `groups=match_id`).
 2. Hold out one fold and train on the other four.
 3. Rotate until every fold has been held out once.
 4. Average the 5 scores. That is the setting's CV score.
-5. Repeat for every setting of every model.
+5. Refit the winning setting on all 393 training matches.
 
 ```python
-folds = list(GroupKFold(n_splits=n_splits).split(X, y, groups=train["match_id"]))
-for model_name, base_model in build_models().items():
-    for params in ParameterGrid(GRIDS[model_name]):
-        for fit_idx, valid_idx in folds:
-            candidate = clone(base_model).set_params(**params)
-            candidate.fit(X.iloc[fit_idx], y.iloc[fit_idx])
-            scores = positive_scores(candidate, X.iloc[valid_idx])
-            fold_scores.append(match_accuracy(train.iloc[valid_idx], scores))
+search = GridSearchCV(
+    estimator=build_models()[model_name],
+    param_grid=GRIDS[model_name],
+    cv=GroupKFold(n_splits=5),
+    scoring=make_match_scorer(train),
+    refit=simplest_best_index(model_name),
+    return_train_score=True,
+)
+search.fit(train[features], train[TARGET], groups=train["match_id"])
 ```
 
-Details that matter:
+Compared with the class version (`cv=5, scoring="accuracy"`):
 
-- The folds are built **once**, so every model and every setting is checked on exactly the same folds.
-- `clone` makes a fresh, untrained copy for each fold, so nothing learned in one fold carries into the next.
-- Each fold is scored with `match_accuracy`, the same measure as the final result.
+| Argument | Here | Why |
+|---|---|---|
+| `cv` | `GroupKFold(5)` with `groups=match_id` | Plain k-fold could split a match's two rows across folds. |
+| `scoring` | `make_match_scorer(train)` | Grades one pick per match, the same measure as the final results. The scorer finds each row's match through the row index. |
+| `refit` | `simplest_best_index(model_name)` | Highest CV score; an exact tie goes to the simpler setting (smaller `C`, shallower tree with larger leaves, larger `k`). |
+| `return_train_score` | `True` | Also records the score on the training folds, for the overfitting check in 4.6. |
 
-The function returns one row per (model, setting) with `cv_mean`, `cv_std` and the five `fold_scores`. That is 5 + 15 + 7 = 27 settings, each trained 5 times.
+`GroupKFold` has no randomness, so every model and every setting is checked on the same folds. A self-check cell repeats one setting's 5 rounds by hand (fresh `clone` per fold, train on four, score the fifth) and confirms `GridSearchCV` gets the same 5 scores. That is 5 + 15 + 7 = 27 settings, each trained 5 times, per feature set.
 
 **Why not tune on the test set:** choosing settings by test score would be tuning to the test matches, and they would stop being a fair exam.
 
-### 4.4 Pick the best and refit
+### 4.4 and 4.5 Running it
 
-`best_settings` keeps, for each model, the setting with the highest `cv_mean`. Exact ties (compared with `np.isclose`, which handles decimals safely) go to the simpler setting.
+The search runs twice, once per feature set. `best_estimator_` is each model's winner, already refitted on all training matches. The model with the best CV score in each set is recorded in `selected` **before** the test matches are looked at.
 
-`fit_best` then trains each model with its winning setting on **all 393** training matches. During CV each model only ever saw four fifths of the training data, so the final model is refitted on all of it.
-
-### 4.5 and 4.6 Running it
-
-The search runs twice, once per feature set. The model with the best CV score in each set is recorded in `selected` **before** the test matches are looked at.
-
-| Feature set | Model | Best setting | CV mean | CV std |
-|---|---|---|---|---|
-| with goals | Decision tree | `max_depth = 6`, `min_samples_leaf = 5` | 0.898 | 0.024 |
-| with goals | Logistic regression | `C = 100` | 0.878 | 0.032 |
-| with goals | KNN | `k = 15` | 0.789 | 0.039 |
-| no goals | Logistic regression | `C = 1` | 0.830 | 0.025 |
-| no goals | Decision tree | `max_depth = 6`, `min_samples_leaf = 10` | 0.825 | 0.062 |
-| no goals | KNN | `k = 15` | 0.649 | 0.035 |
+| Feature set | Model | Best setting | CV mean | CV std | Training folds |
+|---|---|---|---|---|---|
+| with goals | Decision tree | `max_depth = 6`, `min_samples_leaf = 5` | 0.898 | 0.024 | 0.919 |
+| with goals | Logistic regression | `C = 100` | 0.878 | 0.032 | 0.920 |
+| with goals | KNN | `k = 15` | 0.789 | 0.039 | 0.823 |
+| no goals | Logistic regression | `C = 1` | 0.830 | 0.025 | 0.881 |
+| no goals | Decision tree | `max_depth = 6`, `min_samples_leaf = 10` | 0.825 | 0.062 | 0.867 |
+| no goals | KNN | `k = 15` | 0.649 | 0.035 | 0.696 |
 
 The decision tree is selected for the with-goals set and **logistic regression (no goals)** is the main model.
 
 `cv_std` is the spread between the 5 folds. It is not a confidence interval. Each fold now has about 79 matches, so one match moves a fold's score by about 1 point (it was 5 with the old file), and the spreads are 0.02 to 0.06 instead of 0.11 to 0.16.
 
-Logistic regression barely changes between `C = 0.1` and `C = 100` (0.81 to 0.83), so the exact setting does not matter much. KNN is clearly the weakest: with 23 features, the "nearest" neighbours are not very near.
+### 4.6 Overfitting check
+
+A figure plots, for the no-goals set, each model's training-fold score against its CV score across its settings:
+
+- **Logistic regression:** `C = 0.01` underfits (0.745 training, 0.715 CV). Above `C = 1` the training score keeps rising while the CV score slips, so CV's choice of `C = 1` sits at the peak. Between `C = 0.1` and `100` the CV score barely moves (0.81 to 0.83).
+- **Decision tree:** the scores rise together up to depth 3, then the gap opens (0.867 against 0.825 at depth 6).
+- **KNN:** CV stays at 0.61 to 0.65 for every `k`; a smaller `k` only raises the training score. With 23 features, the "nearest" neighbours are not very near.
 
 ## Phase 5: Evaluation
 
@@ -345,34 +349,50 @@ This is the first and only time the 99 test matches are used. Whatever the numbe
 
 ### 5.1 The results table
 
-The baseline and all six tuned models are graded on the same 99 matches by `match_predictions`. `summarise` turns each comparison into one table line (correct matches, total, accuracy). Each model is given exactly the feature columns it was trained on.
+The baseline and all six tuned models are graded on the same 99 matches. `match_predictions` makes one pick per match; `picked_labels` turns the picks back into a 0/1 label per team row; `summarise` turns each method into one table line with the classification metrics: match accuracy, precision, recall, F1, ROC-AUC, log loss (cross-entropy) and the Brier score (the MSE of the predicted probabilities). Each model is given exactly the feature columns it was trained on.
 
-### 5.2 By tournament, by gender and on draws
+MAE, MSE, RMSE and R² are regression metrics: they measure errors on a predicted number. The target here is a class, so they do not apply; the Brier score is their classification counterpart.
+
+Because every method picks exactly one team per match, a wrong match always adds one false positive **and** one false negative. So precision, recall and F1 all equal match accuracy, and the cell checks this with `assert`. The baseline has no probabilities, so ROC-AUC, log loss and the Brier score are left empty for it.
+
+### 5.2 Confusion matrices
+
+The confusion matrices of the baseline and of the two CV-selected models, over the 198 test team rows. The off-diagonal cells are always equal (one false positive and one false negative per wrong match). A second table shows why the models are not graded with plain `predict()`: at a 0.5 threshold the no-goals tree labels both teams, or neither, as the award side in 12 of the 99 test matches. Logistic regression and KNN never do, because they give mirrored rows mirrored probabilities (*p* and 1 − *p*).
+
+### 5.3 Training, cross-validation and test accuracy
+
+Each model's match accuracy on the training matches it was fitted on, its CV score and its test score, as a table and a figure. The trees show the largest drop from training to test (11 points without goals: high variance). KNN is low everywhere (high bias). CV was within about 2 points of the test score for logistic regression and KNN but overrated the tree by 6 to 7 points.
+
+### 5.4 ROC curves
+
+The ROC curve of each model on the 198 test team rows, with its AUC. Without goals: logistic regression 0.939, the tree 0.860, KNN 0.724.
+
+### 5.5 By tournament, by gender and on draws
 
 `breakdown` gives each method's share of correct picks for women's matches, men's matches and the 25 drawn test matches. A second table counts correct picks per tournament (6 to 13 test matches each, so these are hints only).
 
-### 5.3 The main model's mistakes
+### 5.6 The main model's mistakes
 
 The cell lists the test matches the main model picked wrongly. `selected_score` ranks the two teams within a match. It is not a calibrated probability: each row is scored separately, so the two scores in a match do not have to add up to 1.
 
-### 5.4 Which statistics mattered
+### 5.7 Which statistics mattered
 
-Two views, both measured on **training data only**:
+Two views, both measured on **training data only**, shown as tables and as a bar chart:
 
 - **Permutation importance:** shuffle one statistic's column and measure how much the model's score drops. A bigger drop means the model relied on it more. Each statistic is shuffled 20 times and the drops are averaged.
 - **Logistic regression weights:** the number each scaled statistic is multiplied by. Positive pushes towards "the award came from this team", negative pushes away.
 
 This part is exploratory. Statistics that move together (attempts, shots on target, corners) share importance between them, and a weight shows an association, not a cause.
 
-### 5.5 Do the goals sneak back in?
+### 5.8 Do the goals sneak back in?
 
-The two strongest statistics in 5.4 are shots on target and saves. A team's goals are roughly its shots on target minus the ones the other goalkeeper saved, so:
+The two strongest statistics in 5.7 are shots on target and saves. A team's goals are roughly its shots on target minus the ones the other goalkeeper saved, so:
 
 > goal difference ≈ `on_target_diff` + `saves_diff`
 
 The cell measures this: the rebuilt goal difference has a correlation of **0.976** with the real one and is **exactly equal in 83% of rows**. So the no-goals model can still see the score, just not in a column called goals. The first version had the same hole (it also used `On-Target` and `Saves`); with 26 test matches it was not visible.
 
-### 5.6 Leave one tournament out
+### 5.9 Leave one tournament out
 
 For each tournament, the main model (with the setting CV chose) is trained on the other 9 and scored on all matches of the one left out. The baseline is scored on the same matches. This tests whether what the model learned **transfers** to a competition it has never seen, with a different award panel. It runs after the final results, changes no settings, and scores each match exactly once.
 
@@ -380,12 +400,17 @@ For each tournament, the main model (with the setting CV chose) is trained on th
 
 ### Test set (99 matches)
 
-| Method | With goals | No goals |
-|---|---|---|
-| Baseline rule | 84/99 (84.8%) | n/a |
-| Logistic regression | **88/99 (88.9%)** | **84/99 (84.8%)** (main model) |
-| Decision tree | 83/99 (83.8%) (selected by CV) | 75/99 (75.8%) |
-| KNN | 78/99 (78.8%) | 65/99 (65.7%) |
+| Method | Train | CV (± fold spread) | Test | ROC-AUC | Log loss | Brier |
+|---|---|---|---|---|---|---|
+| Baseline rule | 0.852 | n/a | 84/99 (0.848) | n/a | n/a | n/a |
+| Logistic regression, with goals | 0.913 | 0.878 ± 0.032 | **88/99 (0.889)** | **0.949** | 0.346 | **0.093** |
+| Decision tree, with goals (selected by CV) | 0.913 | 0.898 ± 0.024 | 83/99 (0.838) | 0.943 | 0.618 | 0.094 |
+| KNN, with goals | 0.822 | 0.789 ± 0.039 | 78/99 (0.788) | 0.906 | 0.435 | 0.138 |
+| Logistic regression, no goals (**main model**) | 0.870 | 0.830 ± 0.025 | 84/99 (0.848) | 0.939 | **0.318** | 0.101 |
+| Decision tree, no goals | 0.865 | 0.825 ± 0.062 | 75/99 (0.758) | 0.860 | 1.115 | 0.151 |
+| KNN, no goals | 0.695 | 0.649 ± 0.035 | 65/99 (0.657) | 0.724 | 0.613 | 0.212 |
+
+Train, CV and test are match accuracy. Precision, recall and F1 equal the test accuracy for every method (one pick per match). Lower is better for log loss and the Brier score; always answering 0.5 would score 0.693 and 0.25.
 
 ### Breakdown (share of matches picked correctly)
 
@@ -418,11 +443,12 @@ For each tournament, the main model (with the setting CV chose) is trained on th
 ### What the results say
 
 1. **One model beat the baseline, but CV did not pick it.** Logistic regression with goals got 88 of 99, four more than the rule: the first time any model in this project has beaten the baseline. CV selected the decision tree for that set (83/99), and the rule is to trust CV, not the test set.
-2. **The main model ties the baseline, and 5.5 explains why.** Without goals, logistic regression got 84 of 99, exactly the rule's score, because shots on target and saves together rebuild the goal difference.
-3. **Simple beats flexible.** Without goals, logistic regression (84) beat the tree (75) and KNN (65).
-4. **Draws are still the hard part.** On the 25 drawn test matches the rule and the main model each got 12. Only logistic regression with goals did better (16).
-5. **The model transfers about as well as the rule.** Leave-one-tournament-out: 83.9% against 85.1%. It beat the rule on 4 tournaments, tied 1 and lost 5; it struggled most on the Africa Cup of Nations (71%) and Euro 2020 (77%).
-6. **Women's matches are easier to call** (89% against 83% for the main model), because there the award goes to the side that scored more more often.
+2. **The main model ties the baseline, and 5.8 explains why.** Without goals, logistic regression got 84 of 99, exactly the rule's score, because shots on target and saves together rebuild the goal difference.
+3. **Simple beats flexible.** Without goals, logistic regression (84) beat the tree (75) and KNN (65). The tree overfits (11 points lost from training to test) and KNN underfits (about 0.65 to 0.70 everywhere).
+4. **Logistic regression gives the most trustworthy probabilities:** the lowest log loss and Brier score in both feature sets. The trees' leaves give near-certain probabilities that are sometimes wrong, which cross-entropy punishes hard (log loss 1.115 without goals, worse than always answering 0.5).
+5. **Draws are still the hard part.** On the 25 drawn test matches the rule and the main model each got 12. Only logistic regression with goals did better (16).
+6. **The model transfers about as well as the rule.** Leave-one-tournament-out: 83.9% against 85.1%. It beat the rule on 4 tournaments, tied 1 and lost 5; it struggled most on the Africa Cup of Nations (71%) and Euro 2020 (77%).
+7. **Women's matches are easier to call** (89% against 83% for the main model), because there the award goes to the side that scored more more often.
 
 ### What the main model leaned on
 
@@ -454,7 +480,7 @@ Attempts, on target, off target and blocked add up (attempts = on + off + blocke
 
 ## Limitations
 
-- **The no-goals model is not goal-free.** Shots on target and saves rebuild the scoreline (5.5). Its result measures "statistics including a disguised score", not "how a team played".
+- **The no-goals model is not goal-free.** Shots on target and saves rebuild the scoreline (5.8). Its result measures "statistics including a disguised score", not "how a team played".
 - **Different award panels.** FIFA, UEFA, CONMEBOL and CAF choose the winner their own way, and leave-one-tournament-out accuracy ranges from 71% to 94%.
 - **Statistics are computed from events.** They differ slightly from official website figures, but they are consistent across all rows (DATASET.md, section 7).
 - **No physical data.** Distance covered is not in StatsBomb's open data.
@@ -476,13 +502,16 @@ All of these are defined in the notebook, in the phase shown.
 | `build_models()` | 4 | The three untrained pipelines. |
 | `positive_scores(fitted, features)` | 4 | A fitted model's score for label 1 on each row. |
 | `simplicity_key(model_name, params)` | 4 | Sort key where lower means simpler. Breaks CV ties. |
-| `grouped_cv_search(train, features)` | 4 | Scores every setting of every model with grouped 5-fold CV. |
-| `best_settings(search_results)` | 4 | The winning setting per model. |
-| `fit_best(train, features, best)` | 4 | Refits each winner on all training matches. |
-| `summarise(name, comparison)` | 5 | One line of the results table. |
+| `simplest_best_index(model_name)` | 4 | The `refit` rule for `GridSearchCV`: best CV score, ties to the simpler setting. |
+| `make_match_scorer(frame)` | 4 | A `GridSearchCV` scorer that grades one pick per match. |
+| `tune(model_name, train, features)` | 4 | Grid-searches one model with grouped 5-fold CV and refits the winner. Returns the fitted `GridSearchCV`. |
+| `search_table(model_name, search)` | 4 | One row per setting: CV mean, CV spread, training score, fold scores. |
+| `complexity_curve(model_name, search)` | 4 | Training and CV score along a model's main setting, for the overfitting figure. |
+| `picked_labels(frame, comparison)` | 5 | Turns one pick per match into a 0/1 label per team row, for scikit-learn's metrics. |
+| `summarise(name, frame, scores, comparison, has_probabilities)` | 5 | One line of the results table, with the classification metrics. |
 | `breakdown(comparison)` | 5 | Share of correct picks per gender and on draws. |
 
-Constants: `DATASET_PATH`, `TARGET`, `RANDOM_STATE`, `STATS`, `FEATURES_WITH_GOALS`, `SCORE_LEAK_COLUMNS`, `FEATURES_NO_GOALS`, `FEATURE_SETS`, `BASELINE_ORDER`, `GRIDS`.
+Constants: `DATASET_PATH`, `TARGET`, `RANDOM_STATE`, `MODEL_COLORS`, `BASELINE_COLOR`, `TEXT_COLOR`, `STATS`, `FEATURES_WITH_GOALS`, `SCORE_LEAK_COLUMNS`, `FEATURES_NO_GOALS`, `FEATURE_SETS`, `BASELINE_ORDER`, `GRIDS`.
 
 ### Self-checks
 
@@ -492,8 +521,8 @@ Four cells titled "Self-check" run the functions on tiny hand-made matches where
 |---|---|
 | Match-level scoring | One pick per match, graded correctly; ties go alphabetically; a wrong number of scores raises an error |
 | Baseline rule | Each tie-break step works in order; the coin flip is repeatable and picks exactly one team; row order does not matter |
-| Grids and pipelines | Every model has a grid; the scaler is in logistic regression and KNN but not the tree; the simplicity order is right |
-| Tie-breaking | An exact CV tie goes to the simpler setting |
+| Grids, pipelines and the tie rule | Every model has a grid; the scaler is in logistic regression and KNN but not the tree; the simplicity order is right; an exact CV tie goes to the simpler setting |
+| GridSearchCV against the rounds by hand | For one setting, `GridSearchCV` gives the same 5 fold scores as training and scoring each fold by hand, and no match is split across a fold |
 
 If a check fails, the notebook stops there, so a mistake in a function cannot quietly reach the results.
 
@@ -518,6 +547,15 @@ The dataset pipeline has its own unit tests in `tests/` (`python -m pytest`).
 | Stratify | Keeping each group's share (here: each tournament's) the same on both sides of a split |
 | Leave one group out | Testing on a whole group (here: a tournament) the model never trained on |
 | Pipeline | Preparation steps and a model chained into one object |
+| GridSearchCV | scikit-learn's tool that cross-validates every setting in a grid and refits the best one |
+| Confusion matrix | A 2×2 count of true positives, false positives, false negatives and true negatives |
+| Precision | Of the rows predicted positive, the share that really are |
+| Recall | Of the real positives, the share that were found |
+| F1 score | The balance (harmonic mean) of precision and recall |
+| ROC curve / AUC | True-positive rate against false-positive rate over every threshold; the area under it (0.5 = coin flip, 1 = perfect) |
+| Log loss | Cross-entropy: how much probability the model gave the wrong answer, punishing confident mistakes hard |
+| Brier score | The mean squared error of the predicted probabilities against the 0/1 labels |
+| Bias / variance | Bias: error from a model too simple to fit the pattern (underfitting). Variance: error from a model that changes a lot with the training data (overfitting) |
 | Imputer | A step that fills in missing values |
 | Scaling | Putting every column on a similar scale (subtract the mean, divide by the spread) |
 | Permutation importance | How much a model's score drops when one column is shuffled |
